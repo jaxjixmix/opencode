@@ -129,3 +129,80 @@ describe("CopilotSessionTracker#getSessionInitiator", () => {
     expect(childCall).toBe("agent")
   })
 })
+
+describe("CopilotSessionTracker#resetSession", () => {
+  test("should clear tracking state for session tree", async () => {
+    const mockDb = {
+      session: {
+        findFirst: async () => ({ id: "abc-123", parent_id: null }),
+      },
+    }
+
+    const tracker = new CopilotSessionTracker({ db: mockDb } as any)
+
+    // First call
+    const first = await tracker.getSessionInitiator("abc-123")
+    expect(first).toBe("user")
+
+    // Reset
+    await tracker.resetSession("abc-123")
+
+    // Next call should be "user" again
+    const afterReset = await tracker.getSessionInitiator("abc-123")
+    expect(afterReset).toBe("user")
+  })
+
+  test("should reset tracking for entire session tree", async () => {
+    let callCount = 0
+    const mockDb = {
+      session: {
+        findFirst: async () => {
+          callCount++
+          if (callCount === 1) {
+            // First call on parent
+            return { id: "parent-123", parent_id: null }
+          } else if (callCount === 2) {
+            // Call on child
+            return { id: "child-456", parent_id: "parent-123" }
+          } else if (callCount === 3) {
+            // Traverse from child to parent
+            return { id: "parent-123", parent_id: null }
+          } else if (callCount === 4) {
+            // Reset via parent
+            return { id: "parent-123", parent_id: null }
+          } else if (callCount === 5) {
+            // After reset, call on parent again
+            return { id: "parent-123", parent_id: null }
+          } else if (callCount === 6) {
+            // After reset, call on child
+            return { id: "child-456", parent_id: "parent-123" }
+          } else if (callCount === 7) {
+            // Traverse from child to parent
+            return { id: "parent-123", parent_id: null }
+          }
+          return null
+        },
+      },
+    }
+
+    const tracker = new CopilotSessionTracker({ db: mockDb } as any)
+
+    // First call on parent
+    const parentFirst = await tracker.getSessionInitiator("parent-123")
+    expect(parentFirst).toBe("user")
+
+    // Call on child (should be "agent")
+    const childFirst = await tracker.getSessionInitiator("child-456")
+    expect(childFirst).toBe("agent")
+
+    // Reset via parent
+    await tracker.resetSession("parent-123")
+
+    // Both parent and child should be reset
+    const parentSecond = await tracker.getSessionInitiator("parent-123")
+    expect(parentSecond).toBe("user")
+
+    const childSecond = await tracker.getSessionInitiator("child-456")
+    expect(childSecond).toBe("user")
+  })
+})

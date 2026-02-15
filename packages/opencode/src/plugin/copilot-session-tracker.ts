@@ -42,4 +42,9 @@ export class CopilotSessionTracker {
     this.#firstCallComplete.add(rootID)
     return "user"
   }
+
+  async resetSession(sessionID: string): Promise<void> {
+    const rootID = await this.#getRootSessionID(sessionID)
+    this.#firstCallComplete.delete(rootID)
+  }
 }
