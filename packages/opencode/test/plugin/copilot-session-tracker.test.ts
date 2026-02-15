@@ -61,3 +61,71 @@ describe("CopilotSessionTracker#getRootSessionID", () => {
     expect(callCount).toBe(3)
   })
 })
+
+describe("CopilotSessionTracker#getSessionInitiator", () => {
+  test("should return 'user' on first call for session", async () => {
+    const mockDb = {
+      session: {
+        findFirst: async () => ({ id: "abc-123", parent_id: null }),
+      },
+    }
+
+    const tracker = new CopilotSessionTracker({ db: mockDb } as any)
+    const result = await tracker.getSessionInitiator("abc-123")
+
+    expect(result).toBe("user")
+  })
+
+  test("should return 'agent' on subsequent calls for same session tree", async () => {
+    const mockDb = {
+      session: {
+        findFirst: async () => ({ id: "abc-123", parent_id: null }),
+      },
+    }
+
+    const tracker = new CopilotSessionTracker({ db: mockDb } as any)
+
+    // First call
+    const first = await tracker.getSessionInitiator("abc-123")
+    expect(first).toBe("user")
+
+    // Second call
+    const second = await tracker.getSessionInitiator("abc-123")
+    expect(second).toBe("agent")
+  })
+
+  test("should return 'agent' for subagent after parent's first call", async () => {
+    let callCount = 0
+    const mockDb = {
+      session: {
+        findFirst: async () => {
+          callCount++
+          if (callCount === 1) {
+            // First call on parent
+            return { id: "parent-123", parent_id: null }
+          } else if (callCount === 2) {
+            // Call on child
+            return { id: "child-456", parent_id: "parent-123" }
+          } else if (callCount === 3) {
+            // Traversing to root from child
+            return { id: "parent-123", parent_id: null }
+          }
+          return null
+        },
+      },
+    }
+
+    const tracker = new CopilotSessionTracker({ db: mockDb } as any)
+
+    // First call on parent
+    const parentCall = await tracker.getSessionInitiator("parent-123")
+    expect(parentCall).toBe("user")
+
+    // Reset call count for child lookup
+    callCount = 0
+
+    // Call on child (should be "agent" because parent already had first call)
+    const childCall = await tracker.getSessionInitiator("child-456")
+    expect(childCall).toBe("agent")
+  })
+})

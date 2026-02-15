@@ -9,6 +9,7 @@ export interface CopilotSessionTrackerDeps {
 }
 
 export class CopilotSessionTracker {
+  #firstCallComplete = new Set<string>()
   #db: CopilotSessionTrackerDeps["db"]
 
   constructor(deps: CopilotSessionTrackerDeps) {
@@ -29,5 +30,16 @@ export class CopilotSessionTracker {
     }
 
     return this.#getRootSessionID(session.parent_id)
+  }
+
+  async getSessionInitiator(sessionID: string): Promise<"user" | "agent"> {
+    const rootID = await this.#getRootSessionID(sessionID)
+
+    if (this.#firstCallComplete.has(rootID)) {
+      return "agent"
+    }
+
+    this.#firstCallComplete.add(rootID)
+    return "user"
   }
 }
