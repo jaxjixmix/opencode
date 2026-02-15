@@ -48,3 +48,23 @@ export class CopilotSessionTracker {
     this.#firstCallComplete.delete(rootID)
   }
 }
+
+// Singleton instance with lazy database injection
+let globalDbInstance: CopilotSessionTrackerDeps["db"] | null = null
+
+export function setGlobalDatabase(db: CopilotSessionTrackerDeps["db"]): void {
+  globalDbInstance = db
+}
+
+export const copilotSessionTracker = new CopilotSessionTracker({
+  db: {
+    session: {
+      findFirst: async (args) => {
+        if (!globalDbInstance) {
+          throw new Error("Database not initialized. Call setGlobalDatabase first.")
+        }
+        return globalDbInstance.session.findFirst(args)
+      },
+    },
+  },
+})
