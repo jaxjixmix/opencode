@@ -1,6 +1,7 @@
 import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { Installation } from "@/installation"
 import { iife } from "@/util/iife"
+import { setGlobalDatabase, copilotSessionTracker } from "./copilot-session-tracker.js"
 
 const CLIENT_ID = "Ov23li8tweQw6odWQebz"
 // Add a small safety buffer when polling to avoid hitting the server
@@ -19,6 +20,34 @@ function getUrls(domain: string) {
 
 export async function CopilotAuthPlugin(input: PluginInput): Promise<Hooks> {
   const sdk = input.client
+
+  // Initialize database connection for CopilotSessionTracker
+  // The tracker expects a database with findFirst method, but the SDK provides
+  // a higher-level session.get() API. We need to adapt between them.
+  const db = {
+    session: {
+      findFirst: async (args: { where: { id: string } }) => {
+        // Use SDK's session.get() to retrieve session data
+        const session = await sdk.session.get({
+          path: { id: args.where.id },
+          query: { directory: input.directory },
+          throwOnError: false,
+        })
+
+        if (!session?.data) {
+          return null
+        }
+
+        // Transform SDK response to tracker's expected format
+        return {
+          id: session.data.id,
+          parent_id: session.data.parentID ?? null,
+        }
+      },
+    },
+  }
+  setGlobalDatabase(db)
+
   return {
     auth: {
       provider: "github-copilot",
