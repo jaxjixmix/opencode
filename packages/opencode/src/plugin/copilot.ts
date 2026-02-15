@@ -3,6 +3,9 @@ import { Installation } from "@/installation"
 import { iife } from "@/util/iife"
 import { setGlobalDatabase, copilotSessionTracker } from "./copilot-session-tracker.js"
 
+// Track current session ID for fetch wrapper
+let currentSessionID: string | null = null
+
 const CLIENT_ID = "Ov23li8tweQw6odWQebz"
 // Add a small safety buffer when polling to avoid hitting the server
 // slightly too early due to clock skew / timer drift.
@@ -49,6 +52,14 @@ export async function CopilotAuthPlugin(input: PluginInput): Promise<Hooks> {
   setGlobalDatabase(db)
 
   return {
+    "experimental.session.reset": async (incoming) => {
+      try {
+        await copilotSessionTracker.resetSession(incoming.sessionID)
+      } catch (error) {
+        // Log error but don't throw - reset hook should be non-blocking
+        console.warn(`Failed to reset session ${incoming.sessionID}:`, error)
+      }
+    },
     auth: {
       provider: "github-copilot",
       async loader(getAuth, provider) {
@@ -147,12 +158,32 @@ export async function CopilotAuthPlugin(input: PluginInput): Promise<Hooks> {
               return { isVision: false, isAgent: false }
             })
 
+            // Use session tracker to determine initiator if we have a session ID
+            // Check if x-initiator was already set by chat.headers hook (for subagents)
+            const existingHeaders = init?.headers as Record<string, string> | undefined
+            const hasExistingInitiator = existingHeaders?.["x-initiator"]
+
+            let initiator = isAgent ? "agent" : "user"
+            if (currentSessionID && !hasExistingInitiator) {
+              try {
+                initiator = await copilotSessionTracker.getSessionInitiator(currentSessionID)
+              } catch (error) {
+                // If session tracking fails, fall back to request-based detection
+                console.warn(`Failed to get session initiator for ${currentSessionID}:`, error)
+              }
+            }
+
             const headers: Record<string, string> = {
-              "x-initiator": isAgent ? "agent" : "user",
               ...(init?.headers as Record<string, string>),
+              "x-initiator": hasExistingInitiator || initiator,
               "User-Agent": `opencode/${Installation.VERSION}`,
               Authorization: `Bearer ${info.refresh}`,
               "Openai-Intent": "conversation-edits",
+            }
+
+            // Inject X-Session-ID header if we have a session ID
+            if (currentSessionID) {
+              headers["x-session-id"] = currentSessionID
             }
 
             if (isVision) {
@@ -332,6 +363,9 @@ export async function CopilotAuthPlugin(input: PluginInput): Promise<Hooks> {
     },
     "chat.headers": async (incoming, output) => {
       if (!incoming.model.providerID.includes("github-copilot")) return
+
+      // Store session ID for use in fetch wrapper
+      currentSessionID = incoming.sessionID
 
       if (incoming.model.api.npm === "@ai-sdk/anthropic") {
         output.headers["anthropic-beta"] = "interleaved-thinking-2025-05-14"

@@ -5,12 +5,12 @@ describe("CopilotSessionTracker#getRootSessionID", () => {
   test("should return sessionID when session has no parent", async () => {
     const mockDb = {
       session: {
-        findFirst: async () => ({ id: "abc-123", parent_id: null }),
+        findFirst: async (args: { where: { id: string } }) => ({ id: "abc-123", parent_id: null }),
       },
     }
 
     const tracker = new CopilotSessionTracker({ db: mockDb } as any)
-    const root = await tracker["getRootSessionID"]("abc-123")
+    const root = await tracker.getRootSessionID("abc-123")
 
     expect(root).toBe("abc-123")
   })
@@ -19,7 +19,7 @@ describe("CopilotSessionTracker#getRootSessionID", () => {
     let callCount = 0
     const mockDb = {
       session: {
-        findFirst: async () => {
+        findFirst: async (args: { where: { id: string } }) => {
           callCount++
           if (callCount === 1) {
             return { id: "child-456", parent_id: "parent-123" }
@@ -31,7 +31,7 @@ describe("CopilotSessionTracker#getRootSessionID", () => {
     }
 
     const tracker = new CopilotSessionTracker({ db: mockDb } as any)
-    const root = await tracker["getRootSessionID"]("child-456")
+    const root = await tracker.getRootSessionID("child-456")
 
     expect(root).toBe("parent-123")
     expect(callCount).toBe(2)
@@ -41,7 +41,7 @@ describe("CopilotSessionTracker#getRootSessionID", () => {
     let callCount = 0
     const mockDb = {
       session: {
-        findFirst: async () => {
+        findFirst: async (args: { where: { id: string } }) => {
           callCount++
           if (callCount === 1) {
             return { id: "level3", parent_id: "level2" }
@@ -55,7 +55,7 @@ describe("CopilotSessionTracker#getRootSessionID", () => {
     }
 
     const tracker = new CopilotSessionTracker({ db: mockDb } as any)
-    const root = await tracker["getRootSessionID"]("level3")
+    const root = await tracker.getRootSessionID("level3")
 
     expect(root).toBe("level1")
     expect(callCount).toBe(3)
@@ -66,7 +66,7 @@ describe("CopilotSessionTracker#getSessionInitiator", () => {
   test("should return 'user' on first call for session", async () => {
     const mockDb = {
       session: {
-        findFirst: async () => ({ id: "abc-123", parent_id: null }),
+        findFirst: async (args: { where: { id: string } }) => ({ id: "abc-123", parent_id: null }),
       },
     }
 
@@ -79,7 +79,7 @@ describe("CopilotSessionTracker#getSessionInitiator", () => {
   test("should return 'agent' on subsequent calls for same session tree", async () => {
     const mockDb = {
       session: {
-        findFirst: async () => ({ id: "abc-123", parent_id: null }),
+        findFirst: async (args: { where: { id: string } }) => ({ id: "abc-123", parent_id: null }),
       },
     }
 
@@ -98,7 +98,7 @@ describe("CopilotSessionTracker#getSessionInitiator", () => {
     let callCount = 0
     const mockDb = {
       session: {
-        findFirst: async () => {
+        findFirst: async (args: { where: { id: string } }) => {
           callCount++
           if (callCount === 1) {
             // First call on parent
@@ -134,7 +134,7 @@ describe("CopilotSessionTracker#resetSession", () => {
   test("should clear tracking state for session tree", async () => {
     const mockDb = {
       session: {
-        findFirst: async () => ({ id: "abc-123", parent_id: null }),
+        findFirst: async (args: { where: { id: string } }) => ({ id: "abc-123", parent_id: null }),
       },
     }
 
@@ -156,7 +156,7 @@ describe("CopilotSessionTracker#resetSession", () => {
     let callCount = 0
     const mockDb = {
       session: {
-        findFirst: async () => {
+        findFirst: async (args: { where: { id: string } }) => {
           callCount++
           if (callCount === 1) {
             // First call on parent
@@ -204,5 +204,93 @@ describe("CopilotSessionTracker#resetSession", () => {
 
     const childSecond = await tracker.getSessionInitiator("child-456")
     expect(childSecond).toBe("user")
+  })
+})
+
+describe("CopilotSessionTracker - subagent detection", () => {
+  test("should return 'agent' for subagent sessions after parent's first call", async () => {
+    let callCount = 0
+    const mockDb = {
+      session: {
+        findFirst: async (args: { where: { id: string } }) => {
+          callCount++
+          if (callCount === 1) {
+            // Parent session lookup
+            return { id: "parent-session", parent_id: null }
+          } else if (callCount === 2) {
+            // Subagent session lookup
+            return { id: "subagent-session", parent_id: "parent-session" }
+          } else if (callCount === 3) {
+            // Traverse from subagent to parent
+            return { id: "parent-session", parent_id: null }
+          }
+          return null
+        },
+      },
+    }
+
+    const tracker = new CopilotSessionTracker({ db: mockDb } as any)
+
+    // First call on parent session
+    const parentInitiator = await tracker.getSessionInitiator("parent-session")
+    expect(parentInitiator).toBe("user")
+
+    // Reset call count for subagent test
+    callCount = 0
+
+    // Call on subagent session - should be "agent" since parent already had first call
+    const subagentInitiator = await tracker.getSessionInitiator("subagent-session")
+    expect(subagentInitiator).toBe("agent")
+  })
+
+  test("should handle multiple levels of subagent sessions", async () => {
+    let callCount = 0
+    const mockDb = {
+      session: {
+        findFirst: async (args: { where: { id: string } }) => {
+          callCount++
+          if (callCount === 1) {
+            // Root session
+            return { id: "root-session", parent_id: null }
+          } else if (callCount === 2) {
+            // First subagent
+            return { id: "subagent-1", parent_id: "root-session" }
+          } else if (callCount === 3) {
+            // Traverse to root
+            return { id: "root-session", parent_id: null }
+          } else if (callCount === 4) {
+            // Second level subagent
+            return { id: "subagent-2", parent_id: "subagent-1" }
+          } else if (callCount === 5) {
+            // Traverse subagent-2 to subagent-1
+            return { id: "subagent-1", parent_id: "root-session" }
+          } else if (callCount === 6) {
+            // Traverse subagent-1 to root
+            return { id: "root-session", parent_id: null }
+          }
+          return null
+        },
+      },
+    }
+
+    const tracker = new CopilotSessionTracker({ db: mockDb } as any)
+
+    // First call on root
+    const rootInitiator = await tracker.getSessionInitiator("root-session")
+    expect(rootInitiator).toBe("user")
+
+    // Reset call count for subagent tests
+    callCount = 0
+
+    // Call on first subagent - should be "agent"
+    const subagent1Initiator = await tracker.getSessionInitiator("subagent-1")
+    expect(subagent1Initiator).toBe("agent")
+
+    // Reset call count
+    callCount = 0
+
+    // Call on second subagent - should also be "agent"
+    const subagent2Initiator = await tracker.getSessionInitiator("subagent-2")
+    expect(subagent2Initiator).toBe("agent")
   })
 })

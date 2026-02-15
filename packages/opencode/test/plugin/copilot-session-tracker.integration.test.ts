@@ -1,11 +1,12 @@
-import { describe, test, expect } from "bun:test"
+import { describe, test, expect, mock } from "bun:test"
 import { setGlobalDatabase, copilotSessionTracker } from "../../src/plugin/copilot-session-tracker"
 
 describe("CopilotSessionTracker - integration", () => {
   test("should use real session API to find root session", async () => {
+    const mockFindFirst = mock(async (args: { where: { id: string } }) => ({ id: "abc-123", parent_id: null }))
     const mockSessionAPI = {
       session: {
-        findFirst: async () => ({ id: "abc-123", parent_id: null }),
+        findFirst: mockFindFirst,
       },
     }
 
@@ -14,8 +15,7 @@ describe("CopilotSessionTracker - integration", () => {
     const result = await copilotSessionTracker.getSessionInitiator("abc-123")
 
     expect(result).toBe("user")
-    // @ts-ignore - accessing private method for testing
-    expect(mockSessionAPI.session.findFirst).toHaveBeenCalledWith({
+    expect(mockFindFirst).toHaveBeenCalledWith({
       where: { id: "abc-123" },
     })
   })
@@ -32,7 +32,7 @@ describe("CopilotSessionTracker - integration", () => {
   test("should track first call across multiple invocations", async () => {
     const mockSessionAPI = {
       session: {
-        findFirst: async () => ({ id: "session-1", parent_id: null }),
+        findFirst: async (args: { where: { id: string } }) => ({ id: "session-1", parent_id: null }),
       },
     }
 
@@ -51,7 +51,7 @@ describe("CopilotSessionTracker - integration", () => {
     let callCount = 0
     const mockSessionAPI = {
       session: {
-        findFirst: async () => {
+        findFirst: async (args: { where: { id: string } }) => {
           callCount++
           if (callCount === 1) {
             return { id: "child-456", parent_id: "parent-123" }
