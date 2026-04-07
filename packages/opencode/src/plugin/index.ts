@@ -127,6 +127,9 @@ export namespace Plugin {
       await hook.config?.(config)
     }
     Bus.subscribeAll(async (input) => {
+      if (input.type === "session.created") {
+        log.info("[plugin] session.created event received", { parentID: input.properties.info.parentID })
+      }
       const hooks = await state().then((x) => x.hooks)
       for (const hook of hooks) {
         hook["event"]?.({

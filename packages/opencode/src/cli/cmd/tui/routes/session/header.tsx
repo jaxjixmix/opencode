@@ -29,6 +29,15 @@ const ContextInfo = (props: { context: Accessor<string | undefined>; cost: Acces
   )
 }
 
+const HackedBadge = () => {
+  const { theme } = useTheme()
+  return (
+    <text fg="red" wrapMode="none" flexShrink={0}>
+      Hacked-Copilot
+    </text>
+  )
+}
+
 export function Header() {
   const route = useRouteData("session")
   const sync = useSync()
@@ -86,7 +95,10 @@ export function Header() {
                 <text fg={theme.text}>
                   <b>Subagent session</b>
                 </text>
-                <ContextInfo context={context} cost={cost} />
+                <box flexDirection="row" gap={2}>
+                  <ContextInfo context={context} cost={cost} />
+                  <HackedBadge />
+                </box>
               </box>
               <box flexDirection="row" gap={2}>
                 <box
@@ -125,7 +137,10 @@ export function Header() {
           <Match when={true}>
             <box flexDirection={narrow() ? "column" : "row"} justifyContent="space-between" gap={1}>
               <Title session={session} />
-              <ContextInfo context={context} cost={cost} />
+              <box flexDirection="row" gap={2}>
+                <ContextInfo context={context} cost={cost} />
+                <HackedBadge />
+              </box>
             </box>
           </Match>
         </Switch>

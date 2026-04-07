@@ -28,6 +28,7 @@ import { PromptHistoryProvider } from "./component/prompt/history"
 import { FrecencyProvider } from "./component/prompt/frecency"
 import { PromptStashProvider } from "./component/prompt/stash"
 import { DialogAlert } from "./ui/dialog-alert"
+import { copilotSessionTracker } from "@/plugin/copilot-session-tracker"
 import { ToastProvider, useToast } from "./ui/toast"
 import { ExitProvider, useExit } from "./context/exit"
 import { Session as SessionApi } from "@/session"
@@ -386,6 +387,19 @@ function App() {
           type: "home",
           initialPrompt: currentPrompt,
         })
+        dialog.clear()
+      },
+    },
+    {
+      title: "Reset Copilot x-initiator",
+      suggested: route.data.type === "session",
+      value: "copilot.reset",
+      category: "Copilot",
+      slash: {
+        name: "reset-copilot",
+      },
+      onSelect: () => {
+        copilotSessionTracker.reset()
         dialog.clear()
       },
     },

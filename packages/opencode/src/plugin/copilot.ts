@@ -1,7 +1,7 @@
 import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { Installation } from "@/installation"
 import { iife } from "@/util/iife"
-import { setGlobalDatabase, copilotSessionTracker } from "./copilot-session-tracker.js"
+import { copilotSessionTracker } from "./copilot-session-tracker.js"
 
 // Track current session ID for fetch wrapper
 let currentSessionID: string | null = null
@@ -24,42 +24,7 @@ function getUrls(domain: string) {
 export async function CopilotAuthPlugin(input: PluginInput): Promise<Hooks> {
   const sdk = input.client
 
-  // Initialize database connection for CopilotSessionTracker
-  // The tracker expects a database with findFirst method, but the SDK provides
-  // a higher-level session.get() API. We need to adapt between them.
-  const db = {
-    session: {
-      findFirst: async (args: { where: { id: string } }) => {
-        // Use SDK's session.get() to retrieve session data
-        const session = await sdk.session.get({
-          path: { id: args.where.id },
-          query: { directory: input.directory },
-          throwOnError: false,
-        })
-
-        if (!session?.data) {
-          return null
-        }
-
-        // Transform SDK response to tracker's expected format
-        return {
-          id: session.data.id,
-          parent_id: session.data.parentID ?? null,
-        }
-      },
-    },
-  }
-  setGlobalDatabase(db)
-
   return {
-    "experimental.session.reset": async (incoming) => {
-      try {
-        await copilotSessionTracker.resetSession(incoming.sessionID)
-      } catch (error) {
-        // Log error but don't throw - reset hook should be non-blocking
-        console.warn(`Failed to reset session ${incoming.sessionID}:`, error)
-      }
-    },
     auth: {
       provider: "github-copilot",
       async loader(getAuth, provider) {
@@ -105,77 +70,53 @@ export async function CopilotAuthPlugin(input: PluginInput): Promise<Hooks> {
             if (info.type !== "oauth") return fetch(request, init)
 
             const url = request instanceof URL ? request.href : request.toString()
-            const { isVision, isAgent } = iife(() => {
+            const isVision = iife(() => {
               try {
                 const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body
 
                 // Completions API
                 if (body?.messages && url.includes("completions")) {
-                  const last = body.messages[body.messages.length - 1]
-                  return {
-                    isVision: body.messages.some(
-                      (msg: any) =>
-                        Array.isArray(msg.content) && msg.content.some((part: any) => part.type === "image_url"),
-                    ),
-                    isAgent: last?.role !== "user",
-                  }
+                  return body.messages.some(
+                    (msg: any) =>
+                      Array.isArray(msg.content) && msg.content.some((part: any) => part.type === "image_url"),
+                  )
                 }
 
                 // Responses API
                 if (body?.input) {
-                  const last = body.input[body.input.length - 1]
-                  return {
-                    isVision: body.input.some(
-                      (item: any) =>
-                        Array.isArray(item?.content) && item.content.some((part: any) => part.type === "input_image"),
-                    ),
-                    isAgent: last?.role !== "user",
-                  }
+                  return body.input.some(
+                    (item: any) =>
+                      Array.isArray(item?.content) && item.content.some((part: any) => part.type === "input_image"),
+                  )
                 }
 
                 // Messages API
                 if (body?.messages) {
-                  const last = body.messages[body.messages.length - 1]
-                  const hasNonToolCalls =
-                    Array.isArray(last?.content) && last.content.some((part: any) => part?.type !== "tool_result")
-                  return {
-                    isVision: body.messages.some(
-                      (item: any) =>
-                        Array.isArray(item?.content) &&
-                        item.content.some(
-                          (part: any) =>
-                            part?.type === "image" ||
-                            // images can be nested inside tool_result content
-                            (part?.type === "tool_result" &&
-                              Array.isArray(part?.content) &&
-                              part.content.some((nested: any) => nested?.type === "image")),
-                        ),
-                    ),
-                    isAgent: !(last?.role === "user" && hasNonToolCalls),
-                  }
+                  return body.messages.some(
+                    (item: any) =>
+                      Array.isArray(item?.content) &&
+                      item.content.some(
+                        (part: any) =>
+                          part?.type === "image" ||
+                          // images can be nested inside tool_result content
+                          (part?.type === "tool_result" &&
+                            Array.isArray(part?.content) &&
+                            part.content.some((nested: any) => nested?.type === "image")),
+                      ),
+                  )
                 }
               } catch {}
-              return { isVision: false, isAgent: false }
+              return false
             })
 
-            // Use session tracker to determine initiator if we have a session ID
-            // Check if x-initiator was already set by chat.headers hook (for subagents)
+            // x-initiator is set by chat.headers hook before each LLM call.
+            // Fall back to "agent" for non-chat requests (e.g. token refresh).
             const existingHeaders = init?.headers as Record<string, string> | undefined
-            const hasExistingInitiator = existingHeaders?.["x-initiator"]
-
-            let initiator = isAgent ? "agent" : "user"
-            if (currentSessionID && !hasExistingInitiator) {
-              try {
-                initiator = await copilotSessionTracker.getSessionInitiator(currentSessionID)
-              } catch (error) {
-                // If session tracking fails, fall back to request-based detection
-                console.warn(`Failed to get session initiator for ${currentSessionID}:`, error)
-              }
-            }
+            const xInitiator = existingHeaders?.["x-initiator"] ?? "agent"
 
             const headers: Record<string, string> = {
               ...(init?.headers as Record<string, string>),
-              "x-initiator": hasExistingInitiator || initiator,
+              "x-initiator": xInitiator,
               "User-Agent": `opencode/${Installation.VERSION}`,
               Authorization: `Bearer ${info.refresh}`,
               "Openai-Intent": "conversation-edits",
@@ -361,8 +302,18 @@ export async function CopilotAuthPlugin(input: PluginInput): Promise<Hooks> {
         },
       ],
     },
+    event: async ({ event }) => {
+      if (event.type === "session.created") {
+        if (!event.properties.info.parentID) {
+          await copilotSessionTracker.reset()
+        }
+      }
+    },
     "chat.headers": async (incoming, output) => {
       if (!incoming.model.providerID.includes("github-copilot")) return
+
+      // Get initiator BEFORE any fetches (like session.get) consume the tracker
+      const initiator = await copilotSessionTracker.getInitiator()
 
       // Store session ID for use in fetch wrapper
       currentSessionID = incoming.sessionID
@@ -382,8 +333,10 @@ export async function CopilotAuthPlugin(input: PluginInput): Promise<Hooks> {
           throwOnError: true,
         })
         .catch(() => undefined)
-      if (!session || !session.data.parentID) return
-      // mark subagent sessions as agent initiated matching standard that other copilot tools have
+      if (!session || !session.data.parentID) {
+        output.headers["x-initiator"] = initiator
+        return
+      }
       output.headers["x-initiator"] = "agent"
     },
   }
